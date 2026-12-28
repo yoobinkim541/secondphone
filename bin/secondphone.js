@@ -15,6 +15,9 @@ import {approveOverUsb,disarmUsbApproval,setApprovalByAi} from '../lib/usb-appro
 import {addToHub,removeFromHub,hubInfo,renamePhone} from '../lib/hub.js';
 import {setUpdates,updatePhone} from '../lib/update.js';
 import {restoreNote} from '../lib/restore.js';
+import {acquireLease,defaultGatewayStatePath,gatewayPlan,gatewayStatus,heartbeatLease,loadGatewayState,releaseLease,saveGatewayState} from '../lib/gateway.js';
+import {buildAdbInputArgs,gamePlan,summarizeLatency} from '../lib/game.js';
+import {spawnSync} from 'node:child_process';
 import {byAiLine,setupSummary,connectSummary,phoneOnlySummary,DOCTOR} from '../lib/summary.js';
 
 let json=process.argv.includes('--json');
@@ -78,6 +81,54 @@ async function main(){
     const recipes=loadRecipes();
     const result={dryRun:Boolean(options.dryRun),recipes,prompt:recipePrompt(recipes)};
     return print(result,result.prompt);
+  }
+  if(command==='gateway'){
+    if(sub==='plan'){
+      const result=gatewayPlan();
+      return print(result,['Shared-phone gateway: '+result.model,'Owners: '+result.owners.join(', '),'',...result.rules.map(rule=>'- '+rule)].join('\n'));
+    }
+    const statePath=options.state??defaultGatewayStatePath();
+    const current=loadGatewayState(statePath);
+    if(sub==='status'){
+      const result=gatewayStatus(current);
+      saveGatewayState(result.state,statePath);
+      const lease=result.lease?result.lease.owner+' · '+result.lease.task+' · '+Math.ceil(result.remainingMs/1000)+'s left':'free';
+      return print({lease:result.lease,queue:result.queue,remainingMs:result.remainingMs,state:statePath},
+        'Shared screen: '+lease+'\nQueue: '+(result.queue.map(item=>item.owner).join(', ')||'empty'));
+    }
+    let result;
+    if(sub==='acquire')result=acquireLease(current,{owner:options.owner,task:options.task,service:options.service,action:options.action,ttlMs:options.ttlMs,queue:Boolean(options.queue)});
+    else if(sub==='heartbeat')result=heartbeatLease(current,{owner:options.owner});
+    else result=releaseLease(current,{owner:options.owner,force:Boolean(options.force)});
+    saveGatewayState(result.state,statePath);
+    const {state,...publicResult}=result;
+    const text=sub==='acquire'
+      ? (result.granted?'Lease granted to '+result.lease.owner+': '+result.lease.task+' ('+result.policy.decision+')'
+        : result.queued?'Queued at position '+result.position+' behind '+result.lease.owner+' ('+result.policy.decision+')'
+        : 'Lease not granted: '+result.policy.decision+' — '+result.policy.reason)
+      : sub==='heartbeat'?(result.ok?'Lease heartbeat recorded for '+options.owner+'.':'Heartbeat refused: '+result.reason)
+      : result.released?'Lease released'+(result.next?'; next owner is '+result.next.owner+'.':'.'):'Release refused: '+result.reason;
+    if((sub==='acquire'&&!result.granted&&!result.queued)||(sub!=='acquire'&&!(result.ok??result.released)))process.exitCode=1;
+    return print({...publicResult,state:statePath},text);
+  }
+  if(command==='game'){
+    if(sub==='plan'){
+      const result=gamePlan(options);
+      return print(result,['Fast game loop','Planner: Muse / Pickle (seconds to minutes)','Reflex: local executor over USB/scrcpy (frame to frame)',
+        'scrcpy '+result.scrcpy.args.join(' '),'Measure: '+result.measure.join('; ')].join('\n'));
+    }
+    if(sub==='benchmark'){
+      const result=summarizeLatency(options.samples);
+      return print(result,'Latency: median '+result.medianMs+' ms · p95 '+result.p95Ms+' ms · max '+result.maxMs+' ms · median '+result.medianFps+' fps ('+result.count+' samples)');
+    }
+    const action={type:options.inputType,x:options.x,y:options.y,x1:options.x,y1:options.y,x2:options.x2,y2:options.y,durationMs:options.durationMs,key:options.key};
+    const args=buildAdbInputArgs(action,{serial:options.serial});
+    if(options.dryRun)return print({dryRun:true,program:'adb',args},'DRY RUN: adb '+args.join(' '));
+    const adb=await ensureAdb({dryRun:false,download:false});
+    if(!adb.path)throw new Error('adb was not found. Install Android Platform-Tools or run secondphone setup first.');
+    const sent=spawnSync(adb.path,args,{encoding:'utf8',timeout:15000});
+    if(sent.error||sent.status!==0)throw new Error('adb input failed'+(sent.stderr?': '+sent.stderr.trim():'')+'.');
+    return print({sent:true,program:adb.path,args},'Sent: adb '+args.join(' '));
   }
   if(command==='setup'&&options.phoneOnly){
     const result=phoneOnlySteps(options);

@@ -74,7 +74,7 @@ Every AI uses the same address (Home tab → **MCP URL**) and is approved once.
 | [Claude app (Duet)](docs/agents/duet.md) | `duet` | Add a custom connector with the MCP URL |
 | [Pickle](docs/agents/pickle.md) | `pickle` | Paste the setup prompt from the phone |
 
-Another client works too if it supports remote MCP servers with OAuth. Codes, read-only access and manual setup: [docs/agents](docs/agents/README.md). More than one phone: [the first phone is the hub](docs/several-phones.md).
+Another client works too if it supports remote MCP servers with OAuth. Codes, read-only access and manual setup: [docs/agents](docs/agents/README.md). More than one phone: [the first phone is the hub](docs/several-phones.md). Several agents on one phone, plus a local fast game loop: [shared phone gateway](docs/shared-gateway-game.md).
 
 ## Block apps
 
